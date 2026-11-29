@@ -66,13 +66,13 @@ def _collect(headers):
     for name, value in entries:
         if not isinstance(name, str) or not isinstance(value, str):
             raise ValueError("invalid header")
-        key = name.strip()
+        key = name.strip().lower()
         if key not in _META:
             continue
         if key in found:
-            found[key] = value.strip()
+            warnings.append("duplicate:" + key)
             continue
-        found[key] = value.strip()
+        found[key] = "".join(value.split()).lower()
     return found, warnings
 
 
@@ -86,13 +86,19 @@ def parse(headers):
     elif site not in SITES:
         site = DEFAULT_SITE
         warnings.append("site-invalid")
-    mode = raw.get(MODE_HEADER, "").lower()
-    if mode not in MODES:
+    mode = raw.get(MODE_HEADER, "")
+    if not mode:
+        mode = DEFAULT_MODE
+    elif mode not in MODES:
+        mode = DEFAULT_MODE
         warnings.append("mode-invalid")
-    dest = raw.get(DEST_HEADER, "").lower()
-    if dest not in DESTS:
+    dest = raw.get(DEST_HEADER, "")
+    if not dest:
+        dest = DEFAULT_DEST
+    elif dest not in DESTS:
+        dest = DEFAULT_DEST
         warnings.append("dest-invalid")
-    user = raw.get(USER_HEADER, "") == "1"
+    user = raw.get(USER_HEADER, "") == "?1"
     present = tuple(sorted(raw))
     return {
         "site": site,
@@ -115,19 +121,19 @@ def _parse_url(value):
     if not authority or authority.count(":") > 1 or "@" in authority:
         raise ValueError("invalid url")
     host, colon, port = authority.partition(":")
-    host = host.strip(".").lower()
+    host = host.rstrip(".").lower()
     if not host:
         raise ValueError("invalid url")
     if colon:
         if not port.isdigit():
             raise ValueError("invalid url")
     else:
-        port = ""
+        port = DEFAULT_PORTS.get(scheme, "")
     return scheme, host, port
 
 
 def _site_key(host):
-    return host
+    return ".".join(host.split(".")[-2:])
 
 
 def relation(origin, target):
@@ -136,7 +142,7 @@ def relation(origin, target):
     right = _parse_url(target)
     if left == right:
         return "same-origin"
-    if _site_key(left[1]) == _site_key(right[1]):
+    if left[0] == right[0] and _site_key(left[1]) == _site_key(right[1]):
         return "same-site"
     return "cross-site"
 
@@ -155,6 +161,8 @@ def decide(headers, context):
     if stated["site"] != "none" and stated["site"] != derived:
         codes.append("site-mismatch")
     if method == "POST":
+        if derived == "cross-site":
+            codes.append("cross-site-write")
         if derived == "same-site" and not activated:
             codes.append("activation-required")
         if stated["mode"] == "navigate" and stated["dest"] == "document":
